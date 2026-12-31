@@ -189,6 +189,7 @@ def get_profile(u:U,s:D): return profile(s,u)
 def update_profile(data:ProfileInput,u:U,s:D):
     p=s.get(Profile,u.id)
     if not p: p=Profile(user_id=u.id); s.add(p)
+    if u.verified and u.role in ("recruiter","university") and p.data and any(p.data.get(k)!=getattr(data,k) for k in ("company","institution")): raise HTTPException(403,"Verified organization identity cannot be edited without re-verification.")
     p.data=data.model_dump(); p.updated_at=now(); record(s,u,"profile.updated"); commit(s); return p.data
 @app.get(api+"/jobs")
 def jobs(s:D,q:str="",city:str="",role:str="",kind:str="",mode:str="",company:str="",industry:str="",skill:str="",offset:int=Query(0,ge=0),limit:int=Query(50,ge=1,le=250)):
@@ -245,7 +246,7 @@ def market_view(s:D,q:str="",city:str="",role:str="",kind:str="",mode:str="",com
     return {**market(jobs_query(s,q,city,role,kind,mode,company,industry,skill)),"demo":DEMO}
 @app.get(api+"/market/forecast")
 def market_forecast(s:D,skill:str="",role:str=""):
-    return {**forecast(jobs_query(s),skill or None,role or None),"demo":DEMO}
+    return {**(forecast(jobs_query(s),skill or None,role or None) if DEMO else adv.source_forecast(s.scalars(select(SourceSnapshot)).all(),adv.allowed_boards(),skill,role)),"demo":DEMO}
 @app.get(api+"/salary/statistics")
 def salary(s:D,role:str="Data Analyst",city:str=""): return {**salary_estimate(jobs_query(s),role,city or None),"demo":DEMO}
 def recs(p):
@@ -356,6 +357,7 @@ def recruiter_jobs(u:U,s:D):
 @app.post(api+"/recruiter/jobs")
 def publish_job(data:JobInput,u:U,s:D):
     allow(u,"recruiter",verified=True)
+    if profile(s,u).get("company")!=data.company: raise HTTPException(400,"Use the verified company name from your organization profile.")
     attrs=data.model_dump(exclude={"rules"}); j=Job(**attrs,rules=data.rules.model_dump(exclude_none=True),owner_id=u.id,external_key="recruiter-"+uid(),demo=DEMO); s.add(j); record(s,u,"job.published"); commit(s); return job_view(j)
 @app.patch(api+"/recruiter/jobs/{id}/close")
 def close_job(id:str,u:U,s:D):
@@ -399,6 +401,7 @@ def admin_users(u:U,s:D): allow(u,"admin"); return [user_view(x) for x in s.scal
 def verify(id:str,u:U,s:D):
     allow(u,"admin"); target=s.get(User,id)
     if not target or target.role not in ("recruiter","university"): raise HTTPException(404,"Verification account not found.")
+    if not profile(s,target).get("company" if target.role=="recruiter" else "institution"): raise HTTPException(400,"Organization profile must be completed before approval.")
     target.verified=True; notify(s,id,"Organization account approved."); record(s,u,"organization.verified",id); commit(s); return user_view(target)
 @app.get(api+"/admin/audit")
 def audit(u:U,s:D):
@@ -419,7 +422,7 @@ def runs(u:U,s:D):
 def train(u:U,s:D):
     allow(u,"analyst","admin")
     from .training import evaluate_salary
-    result=evaluate_salary(jobs_query(s)); m=ModelVersion(owner_id=u.id,data=result); s.add(m); commit(s); return {"id":m.id,"status":m.status,**result}
+    rows=jobs_query(s); result=evaluate_salary(rows); result["feature_distribution"]=adv.distributions(rows); m=ModelVersion(owner_id=u.id,data=result); s.add(m); commit(s); return {"id":m.id,"status":m.status,**result}
 @app.get(api+"/models")
 def models(u:U,s:D):
     allow(u,"analyst","admin"); return [{"id":m.id,"status":m.status,"created_at":m.created_at,**m.data} for m in s.scalars(select(ModelVersion).order_by(ModelVersion.created_at.desc()))]
@@ -440,3 +443,125 @@ def analytics_answer(data:Question,u:U,s:D):
     elif "role" in q or "job" in q: answer={"label":"Listings by role","rows":m["roles"]}
     else: raise HTTPException(422,"Try asking about skills, locations, salary, internships or job roles.")
     return {**answer,"method":"Deterministic analytics query; no generative AI was used.","demo":DEMO,"source":"CareerIQ listing dataset"}
+
+# Advanced career intelligence, deliberately separate from admissions/hiring decisions.
+from . import advanced as adv
+@app.get(api+"/advanced/planner")
+def planner(u:U,s:D,role:str=""):
+    p=profile(s,u); role=role or p.get("goal","Data Analyst")
+    if role not in ROLES: role="Data Analyst"
+    rows=jobs_query(s)
+    return {"goal":role,"profile_skills":p.get("skills",[]),"experience":p.get("experience",0),"hours":p.get("hours",5),"roi":adv.roi(rows,p,role,p.get("hours") or 5),"graph":adv.graph(role,p.get("skills",[])),"risk":adv.risk(rows,role),"opportunities":adv.opportunity_stats(rows,p,p.get("skills",[])),"demo":DEMO}
+class TwinInput(Simulation):
+    experience:float=Field(default=0,ge=0,le=60)
+@app.post(api+"/advanced/simulate")
+def simulate_twin(data:TwinInput,u:U,s:D):
+    if data.role not in ROLES or any(x not in SKILLS for x in data.added_skills):raise HTTPException(422,"Choose catalog skills and role.")
+    result=adv.twin(jobs_query(s),profile(s,u),data.role,data.added_skills,data.hours,data.experience)
+    obj=Scenario(user_id=u.id,data=result);s.add(obj);commit(s);return {"id":obj.id,**result}
+@app.get(api+"/advanced/alternatives")
+def get_alternatives(u:U,s:D):return {**adv.alternatives(jobs_query(s),profile(s,u)),"demo":DEMO}
+@app.get(api+"/advanced/risk")
+def get_risk(s:D,role:str="Data Analyst"):
+    if role not in ROLES:raise HTTPException(422,"Choose a catalog role.")
+    return {**adv.risk(jobs_query(s),role),"demo":DEMO}
+@app.get(api+"/advanced/projects")
+def get_projects(u:U,s:D):
+    return {"recommendations":adv.project_recommendations(jobs_query(s),profile(s,u))[:6],"saved":[{"id":p.id,**p.data,"completed":p.completed,"evidence":p.evidence} for p in s.scalars(select(ProjectPlan).where(ProjectPlan.user_id==u.id))]}
+class RoleInput(BaseModel):role:str=Field(min_length=2,max_length=100)
+@app.post(api+"/advanced/projects")
+def save_project(data:RoleInput,u:U,s:D):
+    plan=next((x for x in adv.project_recommendations(jobs_query(s),profile(s,u)) if x["role"]==data.role),None)
+    if not plan:raise HTTPException(422,"Choose a supported role.")
+    existing=s.scalar(select(ProjectPlan).where(ProjectPlan.user_id==u.id,ProjectPlan.role==data.role))
+    if not existing:existing=ProjectPlan(user_id=u.id,role=data.role,data=plan);s.add(existing);commit(s)
+    return {"id":existing.id,**existing.data}
+@app.post(api+"/advanced/projects/{id}/complete")
+def finish_project(id:str,data:Evidence,u:U,s:D):
+    plan=s.get(ProjectPlan,id)
+    if not plan or plan.user_id!=u.id:raise HTTPException(404,"Plan not found.")
+    if not plan.completed:
+        plan.completed=True;plan.evidence=data.evidence;p=s.get(Profile,u.id)
+        if p:p.data={**p.data,"projects":list(dict.fromkeys(p.data.get("projects",[])+[plan.data["title"]]))}
+        notify(s,u.id,"Portfolio project marked complete: "+plan.data["title"]);commit(s)
+    return {"ok":True}
+@app.delete(api+"/advanced/projects/{id}")
+def delete_plan(id:str,u:U,s:D):
+    plan=s.get(ProjectPlan,id)
+    if not plan or plan.user_id!=u.id:raise HTTPException(404,"Plan not found.")
+    if plan.completed:raise HTTPException(409,"Completed project evidence is preserved. Edit the profile to manage displayed projects.")
+    s.delete(plan);commit(s);return {"ok":True}
+def practice_view(x):
+    data=x.data; pending=data.get("pending")
+    return {"id":x.id,"role":data["role"],"question":{k:pending[k] for k in ("skill","question")} if pending else None,"answers":data["answers"],"total":len(data["skills"]),"completed":not pending,"created_at":x.created_at}
+@app.get(api+"/advanced/interviews")
+def interview_history(u:U,s:D):return [practice_view(x) for x in s.scalars(select(PracticeSession).where(PracticeSession.user_id==u.id).order_by(PracticeSession.created_at.desc()).limit(20))]
+@app.post(api+"/advanced/interviews")
+def start_interview(data:RoleInput,u:U,s:D):
+    if data.role not in ROLES:raise HTTPException(422,"Choose a supported role.")
+    gaps=match(ROLES[data.role],profile(s,u).get("skills",[]))["missing"]
+    order=list(dict.fromkeys(gaps+ROLES[data.role]))[:4]
+    obj=PracticeSession(user_id=u.id,data={"role":data.role,"skills":order,"pending":adv.question(order[0]),"answers":[]});s.add(obj);commit(s);return practice_view(obj)
+class AnswerInput(BaseModel):answer:str=Field(min_length=10,max_length=5000)
+@app.post(api+"/advanced/interviews/{id}/answer")
+def answer_interview(id:str,data:AnswerInput,u:U,s:D):
+    obj=s.get(PracticeSession,id)
+    if not obj or obj.user_id!=u.id:raise HTTPException(404,"Practice session not found.")
+    d=obj.data; q=d.get("pending")
+    if not q:raise HTTPException(409,"This session is complete.")
+    result=adv.feedback(q,data.answer);answers=d["answers"]+[{"skill":q["skill"],"question":q["question"],"answer":data.answer,**result}]
+    remaining=[x for x in d["skills"] if x not in {a["skill"] for a in answers}]
+    # Prioritize a foundational skill when an answer missed concepts, no fabricated assessment.
+    if result["coverage"]<50 and "Python" in remaining:remaining.remove("Python");remaining.insert(0,"Python")
+    obj.data={**d,"answers":answers,"pending":adv.question(remaining[0]) if remaining else None};commit(s);return practice_view(obj)
+@app.get(api+"/advanced/source-status")
+def source_status(s:D):
+    rows=s.scalars(select(SourceSnapshot).order_by(SourceSnapshot.created_at.desc()).limit(60)).all()
+    return {"demo":DEMO,"boards":adv.allowed_boards(),"snapshots":[{"source":x.source,"day":x.day,"created_at":x.created_at,**x.data} for x in rows],"note":"Configured public employer posting feeds only. No external applications, cutoff guesses or unverified salary conversions."}
+class SourceInput(BaseModel):board:str=Field(pattern=r"^[A-Za-z0-9_-]{1,70}$")
+@app.post(api+"/advanced/source-sync")
+def sync_source(data:SourceInput,u:U,s:D):
+    allow(u,"admin","analyst")
+    if DEMO:raise HTTPException(409,"Live ingestion is disabled in synthetic demo mode. Use a separate database with DEMO_MODE=false.")
+    board=data.board
+    if board not in adv.allowed_boards():raise HTTPException(403,"Configure an authorized board slug in LEVER_BOARD_SLUGS.")
+    import httpx
+    raw=[]
+    try:
+        with httpx.Client(timeout=12,follow_redirects=False) as client:
+            for skip in range(0,1100,100):
+                r=client.get("https://api.lever.co/v0/postings/"+board,params={"mode":"json","skip":skip,"limit":100});r.raise_for_status()
+                page=r.json()
+                if not isinstance(page,list) or len(page)>100:raise ValueError("Unexpected feed")
+                raw.extend(page)
+                if len(page)<100:break
+            else:raise ValueError("Feed exceeds safe pagination limit")
+    except (httpx.HTTPError,ValueError):raise HTTPException(502,"Employer feed unavailable or incomplete; no listing changes made.")
+    normalized=[adv.normalize_lever(r,board) for r in raw]
+    if any(x is None for x in normalized):raise HTTPException(502,"Employer feed contained invalid records; no listing changes made.")
+    seen=set();added=updated=closed=0
+    for item in normalized:
+        key=item["external_key"]
+        if key in seen:continue
+        seen.add(key);j=s.scalar(select(Job).where(Job.external_key==key))
+        if not j:s.add(Job(**item));added+=1
+        else:
+            for k,v in item.items():
+                if k!="created_at":setattr(j,k,v)
+            updated+=1
+    for j in s.scalars(select(Job).where(Job.demo==False,Job.company==board,Job.external_key.like("lever-%"))):
+        if j.external_key not in seen and j.published:j.published=False;closed+=1
+    today=datetime.now(timezone.utc).date().isoformat();source="lever:"+board
+    snapshot=s.scalar(select(SourceSnapshot).where(SourceSnapshot.source==source,SourceSnapshot.day==today))
+    unique={x["external_key"]:x for x in normalized}
+    summary={"active":len(seen),"inserted":added,"updated":updated,"closed":closed,"skills":dict(Counter(sk for x in unique.values() for sk in x["skills"])),"roles":dict(Counter(x["title"] for x in unique.values())),"method":"Complete public job-board inventory; not national job demand."}
+    if snapshot:snapshot.data=summary;snapshot.created_at=now()
+    else:s.add(SourceSnapshot(source=source,day=today,data=summary))
+    record(s,u,"source.synced",source);commit(s);return summary
+@app.get(api+"/advanced/model-monitor")
+def model_monitor(u:U,s:D):
+    allow(u,"admin","analyst")
+    rows=jobs_query(s); datasets=adv.distributions(rows)
+    versions=s.scalars(select(ModelVersion).order_by(ModelVersion.created_at.desc()).limit(50)).all()
+    ref=next((v for v in versions if v.status=="approved" and v.data.get("feature_distribution")),None)
+    return {"dataset_rows":len(rows),"versions":len(versions),"approved":sum(v.status=="approved" for v in versions),"reference":ref.id if ref else None,"drift":adv.drift(ref.data["feature_distribution"],datasets) if ref else [],"method":"Total variation distance between current feature distribution and approved reference snapshot, not proof of model degradation. No reference means drift unavailable.","demo":DEMO}
