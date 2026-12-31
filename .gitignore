@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.next/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.db
+*.sqlite*
+.venv/
+*.joblib
+*.log
+coverage/
+tsconfig.tsbuildinfo
