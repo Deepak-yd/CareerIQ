@@ -17,3 +17,11 @@ npx playwright install chromium
 node tests/browser-smoke.cjs
 ```
 Optional `CAREERIQ_URL`, `CHROMIUM_PATH` and `PLAYWRIGHT_MODULE` environment variables can point to an already running isolated instance or installed browser. The test creates a synthetic student and stores test screenshots under the OS temporary directory (Linux paths used here). Do not run against production.
+
+## Advanced intelligence update — 31 December 2026
+
+- **9 backend integration/unit tests passed**: all prior workflows plus advanced scenario persistence and non-mutation of the real profile, skill ROI, knowledge graph, verified/unknown alternatives, portfolio evidence, private adaptive interviews, model reference monitoring, feed validation/idempotency/closure/role access (mocked public API), and minimum historical-snapshot checks.
+- SQLite migration 0001 → 0002 plus seed: **passed** with no table deletion.
+- Updated TypeScript check and optimized production compilation: **passed**.
+- Browser smoke on the updated source: **passed**. In addition to prior checks, verified simplified navigation, the advanced simulator, skill priorities and connections, saved/completed portfolio plans, interview feedback, and eligibility alternatives.
+- Source integration is documented and fixture-tested; this environment could not independently verify a real Lever feed. No actual connected employer data or real account was imported.

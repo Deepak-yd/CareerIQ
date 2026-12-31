@@ -136,3 +136,28 @@ class IngestionRun(Base):
     inserted: Mapped[int] = mapped_column(Integer)
     duplicates: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[str] = mapped_column(String(40), default=now)
+
+class SourceSnapshot(Base):
+    __tablename__ = "source_snapshots"
+    __table_args__ = (UniqueConstraint("source","day"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    source: Mapped[str] = mapped_column(String(120), index=True)
+    day: Mapped[str] = mapped_column(String(10))
+    data: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[str] = mapped_column(String(40), default=now)
+class PracticeSession(Base):
+    __tablename__ = "practice_sessions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+    data: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[str] = mapped_column(String(40), default=now)
+class ProjectPlan(Base):
+    __tablename__ = "project_plans"
+    __table_args__ = (UniqueConstraint("user_id","role"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+    role: Mapped[str] = mapped_column(String(100))
+    data: Mapped[dict] = mapped_column(JSON)
+    evidence: Mapped[str] = mapped_column(Text,default="")
+    completed: Mapped[bool] = mapped_column(Boolean,default=False)
+    created_at: Mapped[str] = mapped_column(String(40),default=now)

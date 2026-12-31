@@ -1,0 +1,12 @@
+"""Career intelligence advanced workflow records."""
+from alembic import op
+revision="0002"
+down_revision="0001"
+branch_labels=None
+depends_on=None
+DDL={'postgresql': ['CREATE TABLE source_snapshots (\n\tid VARCHAR(36) NOT NULL, \n\tsource VARCHAR(120) NOT NULL, \n\tday VARCHAR(10) NOT NULL, \n\tdata JSON NOT NULL, \n\tcreated_at VARCHAR(40) NOT NULL, \n\tPRIMARY KEY (id), \n\tUNIQUE (source, day)\n)', 'CREATE TABLE practice_sessions (\n\tid VARCHAR(36) NOT NULL, \n\tuser_id VARCHAR(36) NOT NULL, \n\tdata JSON NOT NULL, \n\tcreated_at VARCHAR(40) NOT NULL, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE\n)', 'CREATE TABLE project_plans (\n\tid VARCHAR(36) NOT NULL, \n\tuser_id VARCHAR(36) NOT NULL, \n\trole VARCHAR(100) NOT NULL, \n\tdata JSON NOT NULL, \n\tevidence TEXT NOT NULL, \n\tcompleted BOOLEAN NOT NULL, \n\tcreated_at VARCHAR(40) NOT NULL, \n\tPRIMARY KEY (id), \n\tUNIQUE (user_id, role), \n\tFOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE\n)', 'CREATE INDEX ix_source_snapshots_source ON source_snapshots (source)', 'CREATE INDEX ix_practice_sessions_user_id ON practice_sessions (user_id)', 'CREATE INDEX ix_project_plans_user_id ON project_plans (user_id)'], 'sqlite': ['CREATE TABLE source_snapshots (\n\tid VARCHAR(36) NOT NULL, \n\tsource VARCHAR(120) NOT NULL, \n\tday VARCHAR(10) NOT NULL, \n\tdata JSON NOT NULL, \n\tcreated_at VARCHAR(40) NOT NULL, \n\tPRIMARY KEY (id), \n\tUNIQUE (source, day)\n)', 'CREATE TABLE practice_sessions (\n\tid VARCHAR(36) NOT NULL, \n\tuser_id VARCHAR(36) NOT NULL, \n\tdata JSON NOT NULL, \n\tcreated_at VARCHAR(40) NOT NULL, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE\n)', 'CREATE TABLE project_plans (\n\tid VARCHAR(36) NOT NULL, \n\tuser_id VARCHAR(36) NOT NULL, \n\trole VARCHAR(100) NOT NULL, \n\tdata JSON NOT NULL, \n\tevidence TEXT NOT NULL, \n\tcompleted BOOLEAN NOT NULL, \n\tcreated_at VARCHAR(40) NOT NULL, \n\tPRIMARY KEY (id), \n\tUNIQUE (user_id, role), \n\tFOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE\n)', 'CREATE INDEX ix_source_snapshots_source ON source_snapshots (source)', 'CREATE INDEX ix_practice_sessions_user_id ON practice_sessions (user_id)', 'CREATE INDEX ix_project_plans_user_id ON project_plans (user_id)']}
+TABLES=['project_plans', 'practice_sessions', 'source_snapshots']
+def upgrade():
+    for statement in DDL[op.get_bind().dialect.name]: op.execute(statement)
+def downgrade():
+    for table in TABLES: op.drop_table(table)
